@@ -1,0 +1,176 @@
+{
+  "name": "PlayerProp",
+  "type": "object",
+  "properties": {
+    "player_name": {
+      "type": "string",
+      "description": "Full player name"
+    },
+    "team": {
+      "type": "string",
+      "description": "Team abbreviation"
+    },
+    "opponent": {
+      "type": "string",
+      "description": "Opponent team abbreviation"
+    },
+    "game_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "prop_type": {
+      "type": "string",
+      "enum": [
+        "points",
+        "rebounds",
+        "assists",
+        "PRA",
+        "3PM",
+        "steals",
+        "blocks",
+        "turnovers"
+      ]
+    },
+    "line": {
+      "type": "number",
+      "description": "The over/under line"
+    },
+    "over_odds": {
+      "type": "number",
+      "description": "Over odds e.g. -110"
+    },
+    "under_odds": {
+      "type": "number",
+      "description": "Under odds e.g. -110"
+    },
+    "projection": {
+      "type": "number",
+      "description": "Projected stat value"
+    },
+    "edge": {
+      "type": "number",
+      "description": "Projected edge percentage"
+    },
+    "hit_rate_last_10": {
+      "type": "number",
+      "description": "Hit rate over last 10 games (0-100)"
+    },
+    "avg_last_5": {
+      "type": "number",
+      "description": "Average over last 5 games"
+    },
+    "avg_last_10": {
+      "type": "number",
+      "description": "Average over last 10 games"
+    },
+    "streak_info": {
+      "type": "string",
+      "description": "e.g. Hit over in 7 of last 9"
+    },
+    "confidence_score": {
+      "type": "number",
+      "description": "1-10 confidence"
+    },
+    "confidence_tier": {
+      "type": "string",
+      "enum": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    "position": {
+      "type": "string"
+    },
+    "minutes_avg": {
+      "type": "number"
+    },
+    "usage_rate": {
+      "type": "number"
+    },
+    "is_starter": {
+      "type": "boolean"
+    },
+    "is_top_pick": {
+      "type": "boolean",
+      "default": false
+    },
+    "is_lock": {
+      "type": "boolean",
+      "default": false
+    },
+    "trap_warning": {
+      "type": "boolean",
+      "default": false
+    },
+    "best_value": {
+      "type": "boolean",
+      "default": false
+    },
+    "last_5_games": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "description": "Last 5 game stats"
+    },
+    "last_10_games": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "description": "Last 10 game stats"
+    },
+    "minutes_last_5": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      }
+    },
+    "matchup_rating": {
+      "type": "string",
+      "enum": [
+        "elite",
+        "favorable",
+        "neutral",
+        "tough",
+        "elite_defense"
+      ]
+    },
+    "matchup_note": {
+      "type": "string"
+    },
+    "def_rank_vs_pos": {
+      "type": "number",
+      "description": "Defensive rank vs position 1-30"
+    },
+    "pace_rating": {
+      "type": "number"
+    },
+    "game_total": {
+      "type": "number"
+    },
+    "photo_url": {
+      "type": "string"
+    },
+    "injury_status": {
+      "type": "string",
+      "enum": [
+        "healthy",
+        "questionable",
+        "doubtful",
+        "out",
+        "GTD"
+      ]
+    },
+    "injury_note": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "player_name",
+    "team",
+    "prop_type",
+    "line"
+  ]
+}

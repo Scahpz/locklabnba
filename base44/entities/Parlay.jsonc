@@ -1,0 +1,70 @@
+{
+  "name": "Parlay",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "legs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "prop_id": {
+            "type": "string"
+          },
+          "player_name": {
+            "type": "string"
+          },
+          "prop_type": {
+            "type": "string"
+          },
+          "line": {
+            "type": "number"
+          },
+          "pick": {
+            "type": "string",
+            "enum": [
+              "over",
+              "under"
+            ]
+          },
+          "odds": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "combined_odds": {
+      "type": "number"
+    },
+    "risk_level": {
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "extreme"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "won",
+        "lost",
+        "push"
+      ],
+      "default": "pending"
+    },
+    "wager": {
+      "type": "number"
+    },
+    "potential_payout": {
+      "type": "number"
+    }
+  },
+  "required": [
+    "legs"
+  ]
+}

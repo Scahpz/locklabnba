@@ -17,5 +17,8 @@
       },
       "description": "List of favorited player names"
     }
-  }
+  },
+  "required": [
+    "favorite_players"
+  ]
 }
