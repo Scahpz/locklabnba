@@ -673,6 +673,129 @@ def _scoreboard_event_ids_recent(days: int = 40) -> list:
     return event_ids  # newest-first: days_ago=0 (today) appended first
 
 
+# ── ESPN athlete game logs (primary source — stats.nba.com / cdn.nba.com block cloud IPs) ──
+ESPN_ABBR_FIX = {"SA": "SAS", "NY": "NYK", "GS": "GSW", "NO": "NOP", "UTAH": "UTA", "WSH": "WAS"}
+
+def _espn_abbr(abbr: str) -> str:
+    return ESPN_ABBR_FIX.get(abbr, abbr)
+
+
+def _norm_name(n: str) -> str:
+    """ASCII-fold, lowercase, strip punctuation and Jr/Sr/II suffixes for loose name matching."""
+    import re as _re
+    words = _re.sub(r"[^a-z ]", "", _to_ascii(n).lower()).split()
+    return " ".join(w for w in words if w not in ("jr", "sr", "ii", "iii", "iv"))
+
+
+def _espn_roster_index() -> dict:
+    """{normalized player name: {id, team, pos}} for every NBA roster. Cached 12h."""
+    cached = cache_get("espn_roster_index_v1", ttl=43200)
+    if cached:
+        return cached
+
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        teams = _espn_get("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams")
+        team_ids = [t["team"]["id"] for t in teams["sports"][0]["leagues"][0]["teams"]]
+    except Exception as e:
+        logging.warning(f"ESPN team list failed: {e}")
+        return {}
+
+    def _roster(tid):
+        try:
+            return _espn_get(f"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/{tid}/roster")
+        except Exception as e:
+            logging.warning(f"ESPN roster {tid} failed: {e}")
+            return {}
+
+    index = {}
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        for data in pool.map(_roster, team_ids):
+            team = _espn_abbr((data.get("team") or {}).get("abbreviation", ""))
+            for a in data.get("athletes", []):
+                if a.get("id") and a.get("displayName"):
+                    index[_norm_name(a["displayName"])] = {
+                        "id": int(a["id"]), "team": team,
+                        "pos": (a.get("position") or {}).get("abbreviation", ""),
+                    }
+    if index:
+        cache_set("espn_roster_index_v1", index)
+    return index
+
+
+def _espn_season_year() -> int:
+    """ESPN labels seasons by end year: 2026-27 → 2027."""
+    now = datetime.now()
+    return now.year + 1 if now.month >= 10 else now.year
+
+
+def _espn_athlete_season_logs(espn_id: int, season: int) -> list:
+    """Regular season + playoff games (no preseason) for one ESPN season, newest first."""
+    cache_key = f"espn_gl_{espn_id}_{season}"
+    cached = cache_get(cache_key, ttl=3600 if season == _espn_season_year() else 86400)
+    if cached is not None:
+        return cached
+
+    try:
+        data = _espn_get(
+            f"https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/{espn_id}/gamelog",
+            {"season": season}, timeout=15,
+        )
+    except Exception as e:
+        logging.warning(f"ESPN gamelog {espn_id}/{season} failed: {e}")
+        return []
+
+    labels = data.get("labels", [])
+    events = data.get("events", {})
+    idx = {lab: i for i, lab in enumerate(labels)}
+
+    def _col(stats, label):
+        i = idx.get(label)
+        return _espn_parse_stat(stats[i]) if i is not None and i < len(stats) else 0.0
+
+    logs = []
+    for st in data.get("seasonTypes", []):
+        if "preseason" in st.get("displayName", "").lower():
+            continue
+        for cat in st.get("categories", []):
+            for row in cat.get("events", []):
+                ev = events.get(row.get("eventId"), {})
+                stats = row.get("stats", [])
+                if not ev or not stats:
+                    continue
+                minutes = stats[idx["MIN"]] if "MIN" in idx else "0"
+                if minutes in ("--", "0", ""):
+                    continue
+                # ESPN dates are UTC; NBA night games roll past midnight UTC, so shift to US time
+                game_dt = datetime.fromisoformat(ev.get("gameDate", "").replace("Z", "+00:00")) - timedelta(hours=6)
+                opp = _espn_abbr((ev.get("opponent") or {}).get("abbreviation", "OPP"))
+                logs.append({
+                    "GAME_DATE": game_dt.strftime("%Y-%m-%d"),
+                    "MATCHUP": f"@ {opp}" if ev.get("atVs") == "@" else f"vs. {opp}",
+                    "MIN": minutes,
+                    "PTS": _col(stats, "PTS"), "REB": _col(stats, "REB"),
+                    "AST": _col(stats, "AST"), "STL": _col(stats, "STL"),
+                    "BLK": _col(stats, "BLK"), "FG3M": _col(stats, "3PT"),
+                })
+
+    logs.sort(key=lambda g: g["GAME_DATE"], reverse=True)
+    cache_set(cache_key, logs)
+    return logs
+
+
+def fetch_game_logs_from_espn(player_name: str, limit: int = 20) -> list:
+    """Current season first, backfilled from last season so early-season props still have a real sample."""
+    entry = _espn_roster_index().get(_norm_name(player_name))
+    espn_id = entry["id"] if entry else _espn_get_player_id(player_name)
+    if not espn_id:
+        return []
+    season = _espn_season_year()
+    logs = _espn_athlete_season_logs(espn_id, season)
+    if len(logs) < limit:
+        logs = logs + _espn_athlete_season_logs(espn_id, season - 1)
+    return logs[:limit]
+
+
 def fetch_game_logs_from_nba_api(player_name: str) -> list:
     player = find_player(player_name)
     if not player:
@@ -748,12 +871,21 @@ def fetch_game_logs(player_name: str) -> list:
     if not player_name:
         return []
 
-    cache_key = f"gamelogs_v9_{player_name}_{datetime.now().strftime('%Y%m%d')}"
+    cache_key = f"gamelogs_v10_{player_name}_{datetime.now().strftime('%Y%m%d')}"
     cached = cache_get(cache_key, ttl=3600)
     if cached is not None:
         return cached
 
-    # Try stats.nba.com first
+    # ESPN athlete gamelog — works from cloud hosts and covers full seasons
+    try:
+        logs = fetch_game_logs_from_espn(player_name)
+        if logs:
+            cache_set(cache_key, logs)
+            return logs
+    except Exception as e:
+        logging.warning(f"ESPN gamelog failed for {player_name}: {e}")
+
+    # Then stats.nba.com
     try:
         logs = fetch_game_logs_from_nba_api(player_name)
         if logs:
@@ -810,9 +942,6 @@ def fetch_game_logs(player_name: str) -> list:
 @app.post("/api/player-stats")
 async def get_player_stats(req: StatsRequest):
     try:
-        player = find_player(req.playerName)
-        if not player:
-            raise HTTPException(404, f"Player '{req.playerName}' not found")
         logs = fetch_game_logs(req.playerName)
         if not logs:
             raise HTTPException(404, f"No game logs for '{req.playerName}'")
@@ -830,10 +959,6 @@ class PlayerNameRequest(BaseModel):
 @app.post("/api/player-gamelogs")
 async def get_player_gamelogs(req: PlayerNameRequest):
     try:
-        player = find_player(req.playerName)
-        if not player:
-            return {"player_name": req.playerName, "analytics": {}, "error": "player_not_found"}
-
         logs = fetch_game_logs(req.playerName)
         if not logs:
             return {"player_name": req.playerName, "analytics": {}, "error": "no_logs"}
@@ -889,9 +1014,8 @@ async def get_player_gamelogs_bulk(req: BulkGamelogsRequest):
 
     names = list(dict.fromkeys(req.playerNames))[:50]  # dedupe, cap at 50
 
-    # Warm the scoreboard cache once so all workers share it immediately
-    # 15 days covers current games + recent history; 40 days was too slow on cold start
-    _scoreboard_event_ids_recent(days=15)
+    # Warm the ESPN roster index once so all workers share the name → ID map
+    _espn_roster_index()
 
     # 8 workers = enough parallelism while avoiding stats.nba.com rate-limit bans
     with ThreadPoolExecutor(max_workers=min(8, len(names))) as pool:
@@ -924,18 +1048,18 @@ def fetch_all_player_stats():
 def fetch_games_for_date(date_str: str):
     """Fetch NBA games for a specific date (YYYYMMDD). Returns (teams_dict, summary_list)."""
     try:
-        r = requests.get(
-            f"https://cdn.nba.com/static/json/liveData/scoreboard/scoreboard_{date_str}_00.json",
-            headers=NBA_LIVE_HEADERS, timeout=10,
+        sb = _espn_get(
+            "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
+            {"dates": date_str, "limit": 20},
         )
-        if not r.ok:
-            return {}, []
-        games = r.json().get("scoreboard", {}).get("games", [])
         teams, summary = {}, []
-        for game in games:
-            home = game["homeTeam"]["teamTricode"]
-            away = game["awayTeam"]["teamTricode"]
-            game_time = game.get("gameTimeUTC")
+        for event in sb.get("events", []):
+            comps = (event.get("competitions") or [{}])[0].get("competitors", [])
+            side = {c.get("homeAway"): _espn_abbr(c.get("team", {}).get("abbreviation", "")) for c in comps}
+            home, away = side.get("home"), side.get("away")
+            if not home or not away:
+                continue
+            game_time = event.get("date")
             teams[home] = {"opponent": away, "home": home, "away": away, "scheduled_at": game_time}
             teams[away] = {"opponent": home, "home": home, "away": away, "scheduled_at": game_time}
             summary.append({"home": home, "away": away, "scheduled_at": game_time})
@@ -964,6 +1088,14 @@ async def get_live_props():
     cached = cache_get("live_props", ttl=900)
     if cached:
         return cached
+
+    # Real Underdog lines when available; season-average lines below are the fallback
+    try:
+        ud = await get_underdog_props()
+        if ud.get("rawProps"):
+            return ud
+    except Exception:
+        pass
 
     try:
         today_teams, games_summary = fetch_today_games()
@@ -1343,9 +1475,10 @@ async def get_underdog_props():
 
     try:
         r = requests.get(
-            "https://api.underdogfantasy.com/beta/v5/over_under_lines",
+            "https://api.underdogfantasy.com/v1/over_under_lines",
+            params={"sport_id": "NBA"},
             headers=UNDERDOG_HEADERS,
-            timeout=15,
+            timeout=20,
         )
         r.raise_for_status()
         body = r.json()
@@ -1742,12 +1875,7 @@ async def delete_parlay(request: Request, parlay_id: str):
 @app.get("/api/scoreboard")
 async def get_scoreboard():
     try:
-        r = requests.get(
-            "https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json",
-            headers=NBA_LIVE_HEADERS, timeout=15,
-        )
-        r.raise_for_status()
-        return r.json()
+        return _espn_get("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard", timeout=15)
     except Exception as e:
         raise HTTPException(500, str(e))
 
