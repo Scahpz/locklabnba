@@ -4,13 +4,16 @@ import { isDemoMode } from '@/lib/mockData';
 import { getAIVerdicts } from '@/lib/aiVerdicts';
 import LockCards from '@/components/props/LockCards';
 import DemonPickCard from '@/components/props/DemonPickCard';
-import { RefreshCw, Wifi, WifiOff, Zap, SlidersHorizontal, Search, X } from 'lucide-react';
+import { RefreshCw, Wifi, WifiOff, Zap, SlidersHorizontal, Search, X, Sparkles } from 'lucide-react';
 import PlayerRow from '@/components/props/PlayerRow';
 import { cn } from '@/lib/utils';
-import { rankScore, gradeProp } from '@/lib/grading';
+import { rankScore, gradeProp, gradeForDisplay } from '@/lib/grading';
+import { calcEVVerdict } from '@/lib/verdict';
 import { NBA_API } from '@/lib/config';
 import { TEAM_STATS } from '@/lib/teamStats';
 import PropDetailModal from '@/components/props/PropDetailModal';
+import PageTabs, { useTabParam } from '@/components/common/PageTabs';
+import AIPicksPanel from '@/pages/AIPicks';
 
 // ── Game-log localStorage cache ───────────────────────────────────────────────
 const GL_CACHE_PREFIX = 'locklab_gl_v9_';
@@ -80,6 +83,13 @@ const todayLocalStr    = new Date().toLocaleDateString('en-CA');
 const tomorrowLocalStr = new Date(Date.now() + 86400000).toLocaleDateString('en-CA');
 
 export default function Props() {
+  const [view, setView] = useTabParam('all', ['all', 'ai']);
+  // Deep link (/?player=X&prop=Y) captured once, before filters touch the URL
+  const deepLinkRef = useRef(null);
+  if (deepLinkRef.current === null) {
+    const p = new URLSearchParams(window.location.search);
+    deepLinkRef.current = { player: p.get('player'), prop: p.get('prop') };
+  }
   const [rawProps, setRawProps] = useState([]);
   const [gameDate, setGameDate] = useState(null);
   const [gamesSummary, setGamesSummary] = useState([]);
@@ -97,7 +107,8 @@ export default function Props() {
   const [verdicts, setVerdicts] = useState({});
   const [aiLoading, setAiLoading] = useState(false);
   const [playerAnalytics, setPlayerAnalytics] = useState({});
-  const [playerSearch, setPlayerSearch] = useState('');
+  // Global search (sidebar / drawer) lands here as /?q=Name
+  const [playerSearch, setPlayerSearch] = useState(() => new URLSearchParams(window.location.search).get('q') ?? '');
   const [showPlayerDrop, setShowPlayerDrop] = useState(false);
   const [selectedPlayers, setSelectedPlayers] = useState(savedFilters.selectedPlayers ?? []);
   const [selectedSources, setSelectedSources] = useState(savedFilters.selectedSources ?? []);
@@ -373,6 +384,17 @@ export default function Props() {
     });
   }, [rawProps, playerAnalytics, teamContext]);
 
+  // Open modal from URL params once data is loaded
+  useEffect(() => {
+    if (!enrichedProps.length) return;
+    const { player, prop: propType } = deepLinkRef.current;
+    if (player && propType && !detailKey) {
+      const found = enrichedProps.find(p => p.player_name === player && p.prop_type === propType);
+      if (found) setDetailKey({ player_name: player, prop_type: propType });
+      deepLinkRef.current = {};
+    }
+  }, [enrichedProps.length]);
+
   useEffect(() => {
     loadData();
     return () => { if (retryTimerRef.current) clearInterval(retryTimerRef.current); };
@@ -425,22 +447,21 @@ export default function Props() {
     return todayTeams.has(team);
   };
 
-  // Picks of the day: top 2 props by AI confidence (≥75%) with real game log data — TODAY only
+  // Picks of the day: top 2 props by AI confidence (≥75%) with real game log data — TODAY only.
+  // The EV verdict must also say BET IT / LEAN — a confident grade on a line the
+  // market has already priced in (SKIP) isn't a pick.
   const locks = useMemo(() => {
-    const getConfidence = (p) => {
-      const logs = p.last_10_games || [];
-      if (logs.length === 0 && p.avg_last_10 == null) return 0;
-      const hitCount = logs.length > 0 ? logs.filter(v => v > p.line).length : 0;
-      const dynamicHitRate = logs.length > 0 ? Math.round(hitCount / logs.length * 100) : p.hit_rate_last_10;
-      const base = p.projection ?? p.avg_last_10 ?? null;
-      const dynamicEdge = base != null ? Math.round((base - p.line) * 100) / 100 : p.edge;
-      return gradeProp({ ...p, hit_rate_last_10: dynamicHitRate, edge: dynamicEdge }).confidence;
-    };
-
+    const TIER_ORDER = { GREEN: 0, YELLOW: 1 };
     return [...enrichedProps]
-      .filter(p => p.avg_last_10 != null && isTodayProp(p) && getConfidence(p) >= 75)
-      .sort((a, b) => rankScore(b) - rankScore(a))
-      .slice(0, 2);
+      .filter(p => p.avg_last_10 != null && isTodayProp(p))
+      .map(p => {
+        const grade = gradeForDisplay(p);
+        return { p, grade, tier: calcEVVerdict(p, grade).tier };
+      })
+      .filter(({ grade, tier }) => grade.confidence >= 75 && tier in TIER_ORDER)
+      .sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || rankScore(b.p) - rankScore(a.p))
+      .slice(0, 2)
+      .map(({ p }) => p);
   }, [enrichedProps, todayTeams]);
 
   // Demon Pick: player on a cold streak BUT the line is set too low vs their season avg —
@@ -682,8 +703,58 @@ export default function Props() {
     return groups;
   }, [filteredAndRanked]);
 
+  const propsHeader = (
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <h1 className="text-2xl md:text-3xl font-bold text-foreground flex items-center gap-2">
+          <Zap className="w-6 h-6 md:w-7 md:h-7 text-primary" />
+          Props
+        </h1>
+        <p className="text-xs sm:text-sm text-muted-foreground mt-1 flex flex-wrap items-center gap-1.5">
+          {isLive ? (
+            <><Wifi className="w-3 h-3 text-primary" /><span className="text-primary font-medium">Live</span>{gameDate && <span>· {gameDate}</span>}</>
+          ) : (
+            <><WifiOff className="w-3 h-3" />No live data available</>
+          )}
+          {(aiLoading || refreshing) && <span className="flex items-center gap-1"><RefreshCw className="w-3 h-3 animate-spin" />{refreshing ? 'Updating…' : 'AI analyzing…'}</span>}
+        </p>
+      </div>
+      <button
+        onClick={() => loadData(true)}
+        disabled={refreshing || loading}
+        title="Refresh props"
+        className="w-9 h-9 flex-shrink-0 flex items-center justify-center rounded-xl border border-white/10 text-muted-foreground hover:text-primary hover:border-primary/40 transition-all disabled:opacity-50"
+      >
+        <RefreshCw className={cn('w-4 h-4', refreshing && 'animate-spin')} />
+      </button>
+    </div>
+  );
+  const viewTabs = (
+    <PageTabs
+      value={view}
+      onChange={setView}
+      tabs={[
+        { key: 'all', label: 'All Props', icon: Zap },
+        { key: 'ai',  label: 'AI Picks',  icon: Sparkles },
+      ]}
+    />
+  );
+
+  if (view === 'ai') {
+    return (
+      <div className="space-y-4 sm:space-y-5">
+        {propsHeader}
+        {viewTabs}
+        <AIPicksPanel props={enrichedProps} loading={loading} />
+      </div>
+    );
+  }
+
   if (loading) {
     return (
+      <div className="space-y-4 sm:space-y-5">
+      {propsHeader}
+      {viewTabs}
       <div className="flex flex-col items-center justify-center py-24 gap-3 text-center">
         <RefreshCw className="w-6 h-6 animate-spin text-primary" />
         <span className="text-sm text-muted-foreground">
@@ -695,12 +766,13 @@ export default function Props() {
           </span>
         )}
       </div>
+      </div>
     );
   }
 
   return (
     <>
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       {/* Demo mode banner */}
       {isDemoMode() && (
         <div className="flex items-center gap-2 text-xs px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 font-medium">
@@ -708,31 +780,8 @@ export default function Props() {
           Demo Mode — showing example props with mock data. Remove <code className="font-mono bg-amber-500/20 px-1 rounded">?demo</code> from the URL to see live props.
         </div>
       )}
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold text-foreground flex items-center gap-2">
-            <Zap className="w-7 h-7 text-primary" />
-            Props
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1 flex items-center gap-1.5">
-            {isLive ? (
-              <><Wifi className="w-3.5 h-3.5 text-primary" /><span className="text-primary font-medium">Live</span>{gameDate && <span className="text-muted-foreground">· {gameDate}</span>}</>
-            ) : (
-              <><WifiOff className="w-3.5 h-3.5" />No live data available</>
-            )}
-            {(aiLoading || refreshing) && <span className="text-muted-foreground flex items-center gap-1"><RefreshCw className="w-3 h-3 animate-spin" />{refreshing ? 'Updating…' : 'AI analyzing…'}</span>}
-          </p>
-        </div>
-        <button
-          onClick={() => loadData(true)}
-          disabled={refreshing}
-          className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-border text-foreground bg-secondary hover:bg-secondary/80 transition-all disabled:opacity-50"
-        >
-          <RefreshCw className={cn("w-3.5 h-3.5", refreshing && "animate-spin")} />
-          Refresh
-        </button>
-      </div>
+      {propsHeader}
+      {viewTabs}
 
       {/* Game filter — split by Today / Tomorrow */}
       {sortedGames.length > 0 && (

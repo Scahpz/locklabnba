@@ -8,14 +8,12 @@ import { AuthProvider, useAuth } from '@/lib/AuthContext';
 import { ParlayProvider } from '@/lib/ParlayContext';
 import AppLayout from '@/components/layout/AppLayout';
 import Props from '@/pages/Props.jsx';
-import Trends from '@/pages/Trends.jsx';
+import TrendsHub from '@/pages/TrendsHub.jsx';
 import Login from '@/pages/Login.jsx';
 import ParlayBuilder from '@/pages/ParlayBuilder.jsx';
 import Alerts from '@/pages/Alerts';
 import Profile from '@/pages/Profile.jsx';
-import Compare from '@/pages/Compare';
 import LiveOdds from '@/pages/LiveOdds';
-import AIPicks from '@/pages/AIPicks.jsx';
 import PropHistory from '@/pages/PropHistory.jsx';
 
 function ScrollToTop() {
@@ -43,14 +41,15 @@ const AuthenticatedApp = () => {
     <Routes>
       <Route element={<AppLayout />}>
         <Route path="/" element={<Props />} />
-        <Route path="/trends" element={<Trends />} />
+        <Route path="/trends" element={<TrendsHub />} />
         <Route path="/parlay" element={<ParlayBuilder />} />
         <Route path="/alerts" element={<Alerts />} />
         <Route path="/profile" element={<Profile />} />
-        <Route path="/compare" element={<Compare />} />
         <Route path="/odds" element={<LiveOdds />} />
-        <Route path="/ai-picks" element={<AIPicks />} />
         <Route path="/history" element={<PropHistory />} />
+        {/* Merged pages — old links land on the matching tab */}
+        <Route path="/ai-picks" element={<Navigate to="/?tab=ai" replace />} />
+        <Route path="/compare" element={<Navigate to="/trends?tab=compare" replace />} />
         <Route path="/live-odds" element={<Navigate to="/odds" replace />} />
         <Route path="/streaks" element={<Navigate to="/trends" replace />} />
       </Route>

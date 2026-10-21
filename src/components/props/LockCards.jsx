@@ -82,7 +82,7 @@ function LockCard({ prop, aiVerdict, aiLoading }) {
           </div>
           <div className="bg-white/3 rounded-xl p-2.5 text-center">
             <p className="text-[9px] text-muted-foreground/50 uppercase font-semibold">Edge</p>
-            <p className="text-sm font-bold text-primary mt-0.5">{prop.edge != null ? `+${prop.edge}%` : '—'}</p>
+            <p className="text-sm font-bold text-primary mt-0.5">{gradedProp.edge != null ? `${gradedProp.edge > 0 ? '+' : ''}${gradedProp.edge}` : '—'}</p>
           </div>
           <div className="bg-white/3 rounded-xl p-2.5 text-center">
             <p className="text-[9px] text-muted-foreground/50 uppercase font-semibold">Avg L5</p>

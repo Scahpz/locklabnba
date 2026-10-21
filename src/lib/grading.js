@@ -1,3 +1,4 @@
+import { poissonOverProb } from '@/lib/verdict';
 import { getPrevLines } from '@/lib/liveData';
 
 /**
@@ -225,7 +226,7 @@ function gradeWithContext(prop) {
     category:        'form',
   });
 
-  const poissonProb = prop.poisson_hit_prob ?? null;
+  const poissonProb = poissonOverProb(prop);
   const hitScore = poissonProb != null ? poissonProb : (hit != null ? hit / 100 : null);
   criteria.push({
     label: hit != null
@@ -465,6 +466,8 @@ function gradeWithContext(prop) {
     verdict, confidence, criteria, passCount,
     lean:          overScore >= 0.5 ? 'OVER' : 'UNDER',
     totalCriteria: criteria.length,
+    overProb:      Math.round(overScore * 100),
+    underProb:     Math.round((1 - overScore) * 100),
     dataQuality:   hasRealData ? 'full' : 'context',
   };
 }
@@ -496,7 +499,7 @@ function gradeFromMarket(prop) {
 
   const verdict    = trueOver >= 0.5 ? 'OVER' : 'UNDER';
   const confidence = Math.min(54, Math.round(50 + Math.abs(trueOver - 0.5) * 100));
-  return { verdict, confidence, criteria, passCount: trueOver > 0.505 ? 1 : 0, lean: verdict, totalCriteria: 6, dataQuality: 'market' };
+  return { verdict, confidence, criteria, passCount: trueOver > 0.505 ? 1 : 0, lean: verdict, totalCriteria: 6, dataQuality: 'market', overProb: Math.round(trueOver * 100), underProb: Math.round((1 - trueOver) * 100) };
 }
 
 /**
@@ -505,6 +508,20 @@ function gradeFromMarket(prop) {
  * matches the AI confidence numbers shown on each card.
  * Props with full analytics (real game logs) always rank above market-only.
  */
+// Grades the way prop cards / AI Picks display it: hit rate + edge recomputed
+// from the raw game logs against this exact line. Use this anywhere a grade is
+// shown next to a pick so the numbers match across the app.
+export function gradeForDisplay(prop) {
+  const logs = prop.last_10_games || [];
+  if (!logs.length) return gradeProp(prop);
+  const base = prop.projection ?? prop.avg_last_10 ?? null;
+  return gradeProp({
+    ...prop,
+    hit_rate_last_10: Math.round(logs.filter(v => v > prop.line).length / logs.length * 100),
+    edge: base != null ? Math.round((base - prop.line) * 100) / 100 : prop.edge,
+  });
+}
+
 export function rankScore(prop) {
   const logs = prop.last_10_games || [];
   let p = prop;

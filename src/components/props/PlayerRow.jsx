@@ -59,6 +59,7 @@ export default function PlayerRow({ playerName, props, allPlayerProps, rank, ver
         grade_label:  evVerdict.label,
         tier:         evVerdict.tier,
         game_date:    new Date().toLocaleDateString('en-CA'),
+        scheduled_at: gradedProp.scheduled_at ?? '', // lets auto-settle find the right game
         result:       'pending',
       });
       setTracked(true);

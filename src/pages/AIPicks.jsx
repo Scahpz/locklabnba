@@ -7,6 +7,7 @@ import TeamLogo from '@/components/common/TeamLogo';
 import VerdictBadge from '@/components/props/VerdictBadge';
 import { gradeProp } from '@/lib/grading';
 import { calcEVVerdict, TIER_CONFIG } from '@/lib/verdict';
+import { formatMarket } from '@/lib/propLabels';
 
 function fmtOdds(n) {
   if (n == null) return '—';
@@ -48,7 +49,7 @@ function PickCard({ prop }) {
           <TeamLogo team={prop.team} className="w-10 h-10" />
           <div>
             <Link
-              to={`/trends?player=${encodeURIComponent(prop.player_name)}`}
+              to={`/?player=${encodeURIComponent(prop.player_name)}&prop=${encodeURIComponent(prop.prop_type)}`}
               className="font-semibold text-sm text-foreground hover:text-primary transition-colors"
             >
               {prop.player_name}
@@ -67,7 +68,7 @@ function PickCard({ prop }) {
       {/* Line block */}
       <div className="flex items-center justify-between bg-secondary/50 rounded-lg p-3 mb-3">
         <div>
-          <p className="text-xs text-muted-foreground uppercase tracking-wider">{prop.prop_type}</p>
+          <p className="text-xs text-muted-foreground uppercase tracking-wider">{formatMarket(prop.prop_type)}</p>
           <p className={cn("text-xl font-bold flex items-center gap-1.5 mt-0.5", isOver ? 'text-emerald-400' : 'text-rose-400')}>
             {isOver
               ? <TrendingUp className="w-4 h-4" />
@@ -99,9 +100,10 @@ function PickCard({ prop }) {
         <div className="bg-secondary/30 rounded-lg p-2">
           <p className="text-[10px] text-muted-foreground">Hit Rate</p>
           <p className="text-sm font-bold text-foreground">
+            {/* Against this prop's line — the backend's rate is measured against its own line */}
             {isOver
-              ? (prop.hit_rate_last_10 != null ? `${prop.hit_rate_last_10}%` : '—')
-              : (prop.hit_rate_last_10 != null ? `${100 - prop.hit_rate_last_10}%` : '—')
+              ? (gradedProp.hit_rate_last_10 != null ? `${gradedProp.hit_rate_last_10}%` : '—')
+              : (gradedProp.hit_rate_last_10 != null ? `${100 - gradedProp.hit_rate_last_10}%` : '—')
             }
           </p>
         </div>
@@ -110,29 +112,37 @@ function PickCard({ prop }) {
   );
 }
 
-export default function AIPicks() {
-  const [allProps, setAllProps] = useState([]);
-  const [isLive, setIsLive]     = useState(false);
-  const [loading, setLoading]   = useState(true);
+// Rendered as the "AI Picks" tab on the Props page.
+// `props` comes from the Props page, already merged with game-log analytics;
+// standalone it falls back to the raw live feed.
+export default function AIPicksPanel({ props: sharedProps, loading: sharedLoading } = {}) {
+  const [fetchedProps, setFetchedProps] = useState([]);
+  const [fetchedLive, setFetchedLive]   = useState(false);
+  const [fetching, setFetching]         = useState(!sharedProps);
 
   useEffect(() => {
+    if (sharedProps) return;
     async function load() {
-      setLoading(true);
+      setFetching(true);
       try {
         const data = await fetchLiveProps();
         if (data?.props?.length > 0) {
-          setAllProps(data.props);
-          setIsLive(true);
+          setFetchedProps(data.props);
+          setFetchedLive(true);
         } else {
-          setAllProps([]);
+          setFetchedProps([]);
         }
       } catch {
-        setAllProps([]);
+        setFetchedProps([]);
       }
-      setLoading(false);
+      setFetching(false);
     }
     load();
-  }, []);
+  }, [!sharedProps]);
+
+  const allProps = sharedProps ?? fetchedProps;
+  const isLive   = sharedProps ? sharedProps.length > 0 : fetchedLive;
+  const loading  = sharedProps ? !!sharedLoading : fetching;
 
   if (loading) {
     return (
@@ -173,19 +183,13 @@ export default function AIPicks() {
   const hasAny = buckets.GREEN.length > 0 || buckets.YELLOW.length > 0;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl md:text-3xl font-bold text-foreground flex items-center gap-2">
-          <Sparkles className="w-7 h-7 text-primary" />
-          AI Pick Recommendations
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1 flex items-center gap-1.5">
-          {isLive
-            ? <><Wifi className="w-3.5 h-3.5 text-primary" /><span className="text-primary font-medium">Live · Over &amp; Under picks ranked by model edge</span></>
-            : <><WifiOff className="w-3.5 h-3.5" />No live data</>
-          }
-        </p>
-      </div>
+    <div className="space-y-5">
+      <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+        {isLive
+          ? <><Wifi className="w-3 h-3 text-primary" />Only props where the model finds a real edge, ranked by edge size</>
+          : <><WifiOff className="w-3 h-3" />No live data</>
+        }
+      </p>
 
       {!hasAny && (
         <div className="text-center py-20 text-muted-foreground">
