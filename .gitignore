@@ -34,3 +34,4 @@ dist-ssr
 backend/settings.json
 backend/parlays.json
 .vercel
+__pycache__/

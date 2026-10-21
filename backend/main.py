@@ -1528,6 +1528,12 @@ async def get_underdog_props():
             continue
         line_val = float(stat_value_raw)
 
+        # One-sided "Higher only" specials aren't a two-way market — there's no
+        # under price to de-vig against, so they'd show as huge phantom edges
+        choices = {opt.get("choice") for opt in line.get("options", [])}
+        if not {"higher", "lower"} <= choices:
+            continue
+
         appearance_id = app_stat.get("appearance_id", "")
         appearance = appearances_by_id.get(appearance_id, {})
         player_id = appearance.get("player_id", "")
@@ -1581,6 +1587,7 @@ async def get_underdog_props():
             "away": away,
             "player_team": player_team,
             "position": position,
+            "scheduled_at": game.get("scheduled_at"),
             "over_odds": over_odds,
             "under_odds": under_odds,
             "bookmakers": [{"title": "Underdog Fantasy", "key": "underdog", "line": line_val, "over_odds": over_odds, "under_odds": under_odds}],
@@ -1879,43 +1886,81 @@ async def get_scoreboard():
     except Exception as e:
         raise HTTPException(500, str(e))
 
+def _espn_num(v):
+    """'-142' → -142, 'o235.5' → 235.5, 'EVEN' → 100, junk → None."""
+    if v is None:
+        return None
+    t = str(v).strip().lower().lstrip("ou")
+    if t == "even":
+        return 100
+    try:
+        f = float(t)
+        return int(f) if f.is_integer() and abs(f) >= 100 else f
+    except ValueError:
+        return None
+
+
+def _espn_games_with_odds() -> dict:
+    """{gid: game} for today + tomorrow from ESPN, with DraftKings ML / spread / total when posted."""
+    cached = cache_get("espn_games_odds", ttl=300)
+    if cached is not None:
+        return cached
+
+    games = {}
+    for offset in (0, 1):
+        date_str = (datetime.now() + timedelta(days=offset)).strftime("%Y%m%d")
+        try:
+            sb = _espn_get("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
+                           {"dates": date_str, "limit": 20})
+        except Exception as e:
+            logging.warning(f"ESPN odds scoreboard {date_str}: {e}")
+            continue
+        for event in sb.get("events", []):
+            comp = (event.get("competitions") or [{}])[0]
+            side = {c.get("homeAway"): _espn_abbr(c.get("team", {}).get("abbreviation", "")) for c in comp.get("competitors", [])}
+            home, away = side.get("home"), side.get("away")
+            if not home or not away:
+                continue
+            gid = f"{away}@{home}"
+            game = {"id": gid, "awayAbv": away, "homeAbv": home,
+                    "commence_time": event.get("date", ""), "allBooks": []}
+            odds = (comp.get("odds") or [None])[0]
+            if odds:
+                ml, ps, tot = odds.get("moneyline") or {}, odds.get("pointSpread") or {}, odds.get("total") or {}
+                close = lambda grp, k: ((grp.get(k) or {}).get("close") or {})
+                book = {
+                    "key": "draftkings", "title": (odds.get("provider") or {}).get("name", "DraftKings"),
+                    "ml_away": _espn_num(close(ml, "away").get("odds")),
+                    "ml_home": _espn_num(close(ml, "home").get("odds")),
+                    "spread_away": _espn_num(close(ps, "away").get("line")),
+                    "spread_away_odds": _espn_num(close(ps, "away").get("odds")),
+                    "spread_home": _espn_num(close(ps, "home").get("line")),
+                    "spread_home_odds": _espn_num(close(ps, "home").get("odds")),
+                    "total_line": _espn_num(close(tot, "over").get("line")) or odds.get("overUnder"),
+                    "total_over_odds": _espn_num(close(tot, "over").get("odds")),
+                    "total_under_odds": _espn_num(close(tot, "under").get("odds")),
+                }
+                game.update({
+                    "moneyline": {"away": book["ml_away"], "home": book["ml_home"], "bookmaker": book["title"]},
+                    "spread": {"away": book["spread_away"], "awayOdds": book["spread_away_odds"],
+                               "home": book["spread_home"], "homeOdds": book["spread_home_odds"]},
+                    "total": {"line": book["total_line"], "overOdds": book["total_over_odds"], "underOdds": book["total_under_odds"]},
+                    "allBooks": [book],
+                })
+            games[gid] = game
+    if games:
+        cache_set("espn_games_odds", games)
+    return games
+
+
 @app.get("/api/odds/games")
 async def get_game_odds(bookmakers: str = "draftkings,fanduel,betmgm,caesars,pointsbetus"):
     """Game moneyline, spread, and totals. Uses Odds API if key set, else returns game list only."""
     settings = load_settings()
     api_key = settings.get("odds_api_key", "")
 
-    # Build base game list from Underdog so we always have games even without a key
-    games_map = {}
-    try:
-        ud_res = requests.get(
-            "https://api.underdogfantasy.com/beta/v5/over_under_lines",
-            headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"},
-            timeout=15,
-        )
-        if ud_res.ok:
-            ud = ud_res.json()
-            for game in (ud.get("games") or []):
-                home_id = game.get("home_team_id") or game.get("home_team", {}).get("id")
-                away_id = game.get("away_team_id") or game.get("away_team", {}).get("id")
-                appearances = ud.get("appearances") or []
-                team_id_to_abbr = {}
-                for app in appearances:
-                    tid = app.get("team_id")
-                    abbr = app.get("team", {}).get("abbr") or app.get("team", {}).get("abbreviation")
-                    if tid and abbr:
-                        team_id_to_abbr[tid] = abbr.upper()
-                home_abbr = team_id_to_abbr.get(home_id, "")
-                away_abbr = team_id_to_abbr.get(away_id, "")
-                sched = game.get("scheduled_at") or game.get("start_time") or ""
-                if home_abbr and away_abbr:
-                    gid = f"{away_abbr}@{home_abbr}"
-                    games_map[gid] = {
-                        "id": gid, "awayAbv": away_abbr, "homeAbv": home_abbr,
-                        "commence_time": sched, "allBooks": [],
-                    }
-    except Exception:
-        pass
+    # Base game list (today + tomorrow) with DraftKings lines from ESPN — free, no key
+    games_map = _espn_games_with_odds()
 
     if not api_key:
         return list(games_map.values())
