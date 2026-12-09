@@ -16,7 +16,11 @@ const propTypeLabels = {
 
 export default function PlayerRow({ playerName, props, allPlayerProps, rank, verdicts, aiLoading, activeSource, onOpenDetail }) {
   const [expanded, setExpanded] = useState(false);
-  const [activeType, setActiveType] = useState(() => props[0]?.prop_type);
+  // Only a tab the user tapped is sticky. Otherwise follow the row's top-ranked
+  // prop: rows first render before game logs arrive (market-only ranking), and
+  // freezing that first pick left cards grading 1Q/1H props with no history.
+  const [pickedType, setActiveType] = useState(null);
+  const activeType = props.some(p => p.prop_type === pickedType) ? pickedType : props[0]?.prop_type;
   const [tracked, setTracked] = useState(false);
 
   // If activeType is no longer in the filtered set, fall back gracefully

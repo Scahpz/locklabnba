@@ -1,4 +1,4 @@
-import { poissonOverProb } from '@/lib/verdict';
+import { poissonOverProb, calcEVVerdict } from '@/lib/verdict';
 import { getPrevLines } from '@/lib/liveData';
 
 /**
@@ -522,6 +522,8 @@ export function gradeForDisplay(prop) {
   });
 }
 
+const TIER_RANK = { GREEN: 3, YELLOW: 2, RED: 1, TRAP: 0, PRESEASON: 0 };
+
 export function rankScore(prop) {
   const logs = prop.last_10_games || [];
   let p = prop;
@@ -534,5 +536,8 @@ export function rankScore(prop) {
   }
   const grade = gradeProp(p);
   const base  = grade.dataQuality === 'full' ? 1000 : grade.dataQuality === 'context' ? 500 : 0;
-  return base + grade.confidence;
+  // The betting verdict is the primary key: every BET IT ranks above every LEAN,
+  // above SKIP, with TRAP last. Within a tier data quality + confidence order.
+  const tier = calcEVVerdict(p, grade).tier;
+  return (TIER_RANK[tier] ?? 0) * 10000 + base + grade.confidence;
 }

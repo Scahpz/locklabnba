@@ -672,17 +672,20 @@ export default function Props() {
     // flood the top of the list. Only applies to AI Rank sort with no active filters.
     const isUnfiltered = selectedGames.length === 0 && selectedPlayers.length === 0 && selectedType === 'all' && selectedSources.length === 0;
     if (sortBy === 'ai_rank' && isUnfiltered) {
-      const teamCount = {};
-      const capped = [];
-      const overflow = [];
+      // Applied within each verdict tier, so a team's 4th BET IT still ranks
+      // above every LEAN / SKIP instead of dropping to the bottom of the list.
+      const tiers = new Map();
       for (const p of result) {
+        const tier = Math.floor(rankScore(p) / 10000);
+        if (!tiers.has(tier)) tiers.set(tier, { teamCount: {}, capped: [], overflow: [] });
+        const bucket = tiers.get(tier);
         const t = (p.team || '').toUpperCase();
-        teamCount[t] = (teamCount[t] || 0) + 1;
-        if (teamCount[t] <= 3) capped.push(p);
-        else overflow.push(p);
+        bucket.teamCount[t] = (bucket.teamCount[t] || 0) + 1;
+        (bucket.teamCount[t] <= 3 ? bucket.capped : bucket.overflow).push(p);
       }
-      // Append overflow after all capped props so nothing is hidden — just reordered
-      return [...capped, ...overflow];
+      // Overflow goes after the tier's capped props — nothing hidden, just reordered
+      return [...tiers.keys()].sort((a, b) => b - a)
+        .flatMap(k => [...tiers.get(k).capped, ...tiers.get(k).overflow]);
     }
 
     return result;
